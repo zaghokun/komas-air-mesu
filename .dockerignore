@@ -1,0 +1,16 @@
+.git
+.env
+.env.*
+!.env.docker.example
+node_modules
+dist
+runtime
+tmp
+delivery
+docs
+tests
+*.log
+*.docx
+DESIGN.md
+RANCANGAN-WEBSITE.md
+README.md

@@ -4,9 +4,13 @@ import { hashPassword } from '../server/auth.js';
 import { createLetter } from '../server/pdf.js';
 
 export async function setup() {
-  const admin = await mysql.createConnection(dbOptions);
-  await admin.query(`CREATE DATABASE IF NOT EXISTS \`${dbName}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`);
-  await admin.end();
+  try {
+    const admin = await mysql.createConnection(dbOptions);
+    await admin.query(`CREATE DATABASE IF NOT EXISTS \`${dbName}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`);
+    await admin.end();
+  } catch (error) {
+    if (error.code !== 'ER_DBACCESS_DENIED_ERROR') throw error;
+  }
   for (const statement of [
     `CREATE TABLE IF NOT EXISTS users (id INT PRIMARY KEY AUTO_INCREMENT, email VARCHAR(100) UNIQUE NOT NULL, name VARCHAR(100) NOT NULL, role ENUM('citizen','operator') NOT NULL, password_hash VARCHAR(255) NOT NULL) ENGINE=InnoDB`,
     `CREATE TABLE IF NOT EXISTS requests (id CHAR(36) PRIMARY KEY, code VARCHAR(50) UNIQUE NOT NULL, owner_id INT NOT NULL, service_id VARCHAR(30) NOT NULL, form_data JSON NOT NULL, status VARCHAR(30) NOT NULL, letter_number VARCHAR(80) UNIQUE NULL, issued_at DATETIME NULL, letter_pdf LONGBLOB NULL, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, FOREIGN KEY(owner_id) REFERENCES users(id)) ENGINE=InnoDB`,

@@ -1,6 +1,8 @@
 import express from 'express';
 import multer from 'multer';
 import { randomUUID } from 'node:crypto';
+import { existsSync } from 'node:fs';
+import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { pool, transaction } from './db.js';
 import { checkPassword, newSession, currentUser, requireUser, requireOperator, sessions, sessionToken } from './auth.js';
@@ -10,14 +12,34 @@ import { services, getService } from '../shared/catalog.js';
 
 export const app = express();
 app.disable('x-powered-by');
+if (process.env.TRUST_PROXY) {
+  app.set('trust proxy', process.env.TRUST_PROXY === 'true' ? 1 : Number(process.env.TRUST_PROXY) || process.env.TRUST_PROXY);
+}
 app.use(express.json({limit:'32kb'}));
+const localOriginPattern = /^http:\/\/(localhost|127\.0\.0\.1):(5173|4173|3001)$/;
+const extraOrigins = (process.env.ALLOWED_ORIGINS || '').split(',').map(v => v.trim()).filter(Boolean);
+function isAllowedOrigin(origin, req) {
+  if (!origin) return true;
+  if (localOriginPattern.test(origin)) return true;
+  if (extraOrigins.includes('*') || extraOrigins.includes(origin)) return true;
+  if (process.env.SERVE_STATIC === 'true') {
+    try {
+      const originHost = new URL(origin).host;
+      const requestHost = (req.get('x-forwarded-host') || req.get('host') || '').split(',')[0].trim();
+      if (requestHost && originHost === requestHost) return true;
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
 app.use((req,res,next) => {
   res.set('Cache-Control','no-store');
   res.set('X-Content-Type-Options','nosniff');
   if (!['GET','HEAD','OPTIONS'].includes(req.method)) {
     if(req.get('X-Requested-With')!=='AirMesuPrototype') return res.status(403).json({error:'Permintaan tidak dikenali.'});
     const origin = req.get('origin');
-    if(origin && !/^http:\/\/(localhost|127\.0\.0\.1):(5173|4173|3001)$/.test(origin)) return res.status(403).json({error:'Asal permintaan tidak diizinkan pada server lokal.'});
+    if(!isAllowedOrigin(origin, req)) return res.status(403).json({error:'Asal permintaan tidak diizinkan pada server lokal.'});
   }
   next();
 });
@@ -63,7 +85,7 @@ async function countUp(c,name) {
 async function addHistory(c,id,status,note,user) {
   await c.execute('INSERT INTO history (request_id,status,note,actor) VALUES (?,?,?,?)',[id,status,note,user.name]);
 }
-app.get('/api/health',async(req,res)=>{await pool.query('SELECT 1');res.json({ok:true,database:'MySQL Laragon',mode:'local'});});
+app.get('/api/health',async(req,res)=>{await pool.query('SELECT 1');res.json({ok:true,database:process.env.DB_LABEL||'MySQL Laragon',mode:process.env.APP_MODE||'local'});});
 app.get('/api/services',(req,res)=>res.json(services));
 app.get('/api/session',(req,res)=>res.json({user:currentUser(req)}));
 const loginAttempts=new Map();
@@ -183,6 +205,15 @@ app.post('/api/demo/reset',requireUser,requireOperator,async(req,res)=>{
   res.json({ok:true});
 });
 app.use('/api',(req,res)=>res.status(404).json({error:'Alamat API tidak ditemukan.'}));
+if (process.env.SERVE_STATIC === 'true') {
+  const distDir = fileURLToPath(new URL('../dist', import.meta.url));
+  if (existsSync(distDir)) {
+    app.use(express.static(distDir));
+    app.get(/^(?!\/api(?:\/|$)).*/, (req, res) => {
+      res.sendFile(path.join(distDir, 'index.html'));
+    });
+  }
+}
 app.use((error,req,res,next)=>{
   if(res.headersSent) return next(error);
   if(error instanceof multer.MulterError) return res.status(422).json({error:'Maksimal 3 lampiran, masing-masing 2 MB.'});
@@ -190,6 +221,8 @@ app.use((error,req,res,next)=>{
   if(!error.status) console.error(error.code||error.message);
   res.status(status).json({error:error.status?error.message:'Layanan data belum terhubung. Pastikan MySQL Laragon aktif dan jalankan npm run db:setup.'});
 });
-if(process.argv[1]&&fileURLToPath(import.meta.url)===fileURLToPath(new URL('file:///'+process.argv[1].replaceAll('\\','/')))) {
-  app.listen(Number(process.env.API_PORT||3001),process.env.HOST||'127.0.0.1',()=>console.log('API lokal: http://127.0.0.1:3001'));
+if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.url)) {
+  const port=Number(process.env.API_PORT||3001);
+  const host=process.env.HOST||'127.0.0.1';
+  app.listen(port,host,()=>console.log(`Server berjalan di http://${host}:${port}`));
 }

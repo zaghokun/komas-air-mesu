@@ -1,0 +1,51 @@
+services:
+  db:
+    image: mysql:8.4
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${DOCKER_DB_ROOT_PASSWORD:-komas_root_password}
+      MYSQL_DATABASE: ${DOCKER_DB_NAME:-air_mesu_barat_prototype}
+      MYSQL_USER: ${DOCKER_DB_USER:-komas}
+      MYSQL_PASSWORD: ${DOCKER_DB_PASSWORD:-komas_db_password}
+    volumes:
+      - mysql_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p\"$$MYSQL_ROOT_PASSWORD\" --silent"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 15s
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "${DOCKER_APP_PORT:-3001}:3001"
+    environment:
+      NODE_ENV: production
+      HOST: 0.0.0.0
+      API_PORT: 3001
+      SERVE_STATIC: "true"
+      DB_HOST: db
+      DB_PORT: 3306
+      DB_USER: ${DOCKER_DB_USER:-komas}
+      DB_PASSWORD: ${DOCKER_DB_PASSWORD:-komas_db_password}
+      DB_NAME: ${DOCKER_DB_NAME:-air_mesu_barat_prototype}
+      DB_LABEL: MySQL Docker
+      APP_MODE: docker
+      TRUST_PROXY: ${DOCKER_TRUST_PROXY:-1}
+      ALLOWED_ORIGINS: ${DOCKER_ALLOWED_ORIGINS:-}
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3001/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+
+volumes:
+  mysql_data:
